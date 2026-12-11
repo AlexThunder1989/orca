@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const store = vi.hoisted(() => ({
   activeView: 'terminal',
+  activePendingCreationId: null,
+  pendingWorktreeCreations: {},
   goBackWorktree: vi.fn(),
   goForwardWorktree: vi.fn()
 }))

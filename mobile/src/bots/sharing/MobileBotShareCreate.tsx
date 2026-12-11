@@ -10,16 +10,16 @@ import { ListGroup, SectionHeader } from '../../components/list/ListGroup'
 import { SheetHeader } from '../../components/nav-bar/SheetHeader'
 import { ChoiceRows, DrillRow } from '../../host-screen/workspace-options/workspace-option-rows'
 import { useMobileTranslation } from '../../i18n/use-mobile-translation'
-import { triggerError } from '../../platform/haptics/haptics'
+import { triggerError, triggerSuccess } from '../../platform/haptics/haptics'
 import { SettingsNote } from '../../settings/settings-screen-frame'
 import { spacing } from '../../theme/mobile-theme'
-import { themedStyleSheet } from '../../theme/themed-styles'
-import { useMobileColorScheme } from '../../theme/use-mobile-color-scheme'
+import { themedStyleSheet, useThemedStyles } from '../../theme/themed-styles'
 import type { RpcClient } from '../../transport/rpc/rpc-client-contract'
 import { botCreate } from '../bot-sheet-operations'
 import type { ListedBot, PhoneBot } from '../host-bots-operations'
 import { mobileBotAvatarSource } from '../host-bot-row-facts'
-import { groupFieldStyles, NewBotPicture } from '../MobileNewBotPickers'
+import { NewBotPicture } from '../MobileNewBotPickers'
+import { groupFieldStylesSheet } from '../../components/composer-input/composer-input-styles'
 import { botShareErrorMessage } from './bot-share-copy'
 import { botShareMoved, type PhoneShareReview } from './bot-share-receive-operations'
 import { ReviewToolTicks } from './MobileBotShareReview'
@@ -33,16 +33,21 @@ export type ShareCreateDraft = {
   name: string | null
   /** A shuffled mascot; null keeps the shared picture. */
   avatar: string | null
+  /** Shown and sent while the link has no picture or mascot to keep, so the host never picks one unseen. */
+  blankMascot: string
   permission: SharedBotPermission
   /** Create is out; kept here too, so a picker opened meanwhile can't send a second one. */
   creating: boolean
 }
 
-export const EMPTY_SHARE_CREATE_DRAFT: ShareCreateDraft = {
-  name: null,
-  avatar: null,
-  permission: 'ask',
-  creating: false
+export function newShareCreateDraft(): ShareCreateDraft {
+  return {
+    name: null,
+    avatar: null,
+    blankMascot: randomMascotAvatar(null),
+    permission: 'ask',
+    creating: false
+  }
 }
 export function MobileBotShareCreate(props: {
   review: PhoneShareReview
@@ -62,8 +67,9 @@ export function MobileBotShareCreate(props: {
   onMoved: (why: 'updated' | 'stopped' | 'expired') => void
   onCreated: (bot: PhoneBot) => void
 }) {
+  const groupFieldStyles = useThemedStyles(groupFieldStylesSheet)
+  const styles = useThemedStyles(stylesSheet)
   const t = useMobileTranslation()
-  useMobileColorScheme()
   const { review } = props
   const { avatar, permission } = props.draft
   const setName = (name: string) => props.setDraft((draft) => ({ ...draft, name }))
@@ -77,7 +83,13 @@ export function MobileBotShareCreate(props: {
       props.bots.map((bot) => bot.name)
     )
   const sharedMascot = review.bot.avatar?.mascot
-  // The shared picture until the owner shuffles; Create writes a shared image itself.
+  const sharedMascotAvatar =
+    sharedMascot && isBotMascotId(sharedMascot) ? mascotAvatar(sharedMascot) : null
+  // The shared picture until the owner shuffles to another mascot; shuffling back to the shared one
+  // keeps the shared picture, an uploaded image included.
+  const chosen =
+    avatar ?? (review.avatarDataUrl || sharedMascotAvatar ? null : props.draft.blankMascot)
+  const keepsShared = !chosen || chosen === sharedMascotAvatar
   const { creating } = props.draft
   const setCreating = (next: boolean) => props.setDraft((draft) => ({ ...draft, creating: next }))
   const [error, setError] = useState<string | null>(null)
@@ -90,13 +102,8 @@ export function MobileBotShareCreate(props: {
     }
     setCreating(true)
     setError(null)
-    const picked =
-      avatar ??
-      (review.avatarDataUrl
-        ? null
-        : sharedMascot && isBotMascotId(sharedMascot)
-          ? mascotAvatar(sharedMascot)
-          : null)
+    // Create writes a shared image itself; the shared mascot gets its shared look from the host.
+    const picked = keepsShared ? (review.avatarDataUrl ? null : sharedMascotAvatar) : chosen
     try {
       const { bot } = botCreate.interpret(
         await botCreate.request(props.client, {
@@ -107,6 +114,7 @@ export function MobileBotShareCreate(props: {
           fromShare: { reviewId: review.reviewId, toolIds: props.toolIds }
         })
       )
+      triggerSuccess()
       props.onCreated(bot)
     } catch (cause) {
       setCreating(false)
@@ -158,12 +166,9 @@ export function MobileBotShareCreate(props: {
       </>
     )
   }
-  const picture =
-    // The shared mascot, picked again by shuffling, keeps its shared look: the host gives it that.
-    avatar &&
-    !(sharedMascot && isBotMascotId(sharedMascot) && avatar === mascotAvatar(sharedMascot))
-      ? mobileBotAvatarSource({ name, avatar })
-      : reviewAvatar(review)
+  const picture = keepsShared
+    ? reviewAvatar(review)
+    : mobileBotAvatarSource({ name, avatar: chosen })
   return (
     <>
       <SheetHeader
@@ -182,7 +187,10 @@ export function MobileBotShareCreate(props: {
         }}
       />
       <View style={styles.picture}>
-        <NewBotPicture avatar={picture} onShuffle={() => setAvatar(randomMascotAvatar(avatar))} />
+        <NewBotPicture
+          avatar={picture}
+          onShuffle={() => setAvatar(randomMascotAvatar(chosen ?? sharedMascotAvatar))}
+        />
       </View>
       <ListGroup>
         <TextField
@@ -221,6 +229,6 @@ export function MobileBotShareCreate(props: {
   )
 }
 
-const styles = themedStyleSheet(() => ({
+const stylesSheet = themedStyleSheet(() => ({
   picture: { alignItems: 'center', paddingTop: spacing.sm, paddingBottom: spacing.lg }
 }))
